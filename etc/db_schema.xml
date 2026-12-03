@@ -22,4 +22,34 @@
             <column name="customer_id"/>
         </index>
     </table>
+    <table name="yu_social_login_pending" resource="default" engine="innodb"
+           comment="Yu Social Login Registrations Awaiting Email Confirmation">
+        <column xsi:type="int" name="entity_id" unsigned="true" nullable="false" identity="true" comment="Entity ID"/>
+        <column xsi:type="varchar" name="token_hash" length="64" nullable="false" comment="SHA-256 of the Confirmation Token"/>
+        <column xsi:type="varchar" name="provider" length="50" nullable="false" comment="Provider Code"/>
+        <column xsi:type="varchar" name="social_id" length="255" nullable="false" comment="Provider User ID"/>
+        <column xsi:type="varchar" name="email" length="255" nullable="false" comment="Email To Confirm"/>
+        <column xsi:type="text" name="profile" nullable="false" comment="Social Profile JSON"/>
+        <column xsi:type="smallint" name="store_id" unsigned="true" nullable="false" comment="Store ID"/>
+        <column xsi:type="timestamp" name="created_at" nullable="false" default="CURRENT_TIMESTAMP" comment="Created At"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="entity_id"/>
+        </constraint>
+        <constraint xsi:type="unique" referenceId="YU_SOCIAL_LOGIN_PENDING_TOKEN_HASH">
+            <column name="token_hash"/>
+        </constraint>
+        <constraint xsi:type="unique" referenceId="YU_SOCIAL_LOGIN_PENDING_PROVIDER_SOCIAL_ID">
+            <column name="provider"/>
+            <column name="social_id"/>
+        </constraint>
+        <constraint xsi:type="foreign" referenceId="YU_SOCIAL_LOGIN_PENDING_STORE_ID_STORE_STORE_ID"
+                    table="yu_social_login_pending" column="store_id"
+                    referenceTable="store" referenceColumn="store_id" onDelete="CASCADE"/>
+        <index referenceId="YU_SOCIAL_LOGIN_PENDING_EMAIL" indexType="btree">
+            <column name="email"/>
+        </index>
+        <index referenceId="YU_SOCIAL_LOGIN_PENDING_CREATED_AT" indexType="btree">
+            <column name="created_at"/>
+        </index>
+    </table>
 </schema>

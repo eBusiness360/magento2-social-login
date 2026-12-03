@@ -1,0 +1,32 @@
+<?php
+/** @var \Yu\SocialLogin\Block\Social\Confirm $block */
+/** @var \Magento\Framework\Escaper $escaper */
+$profileName = $block->getProfileName();
+?>
+<div class="yu-social-confirm">
+    <p>
+        <?php if ($profileName !== ''): ?>
+            <?= $escaper->escapeHtml(__(
+                'Create an account for %1 and link it to the %2 account of %3?',
+                $block->getEmail(),
+                $block->getProviderLabel(),
+                $profileName
+            )) ?>
+        <?php else: ?>
+            <?= $escaper->escapeHtml(__(
+                'Create an account for %1 and link it to your %2 account?',
+                $block->getEmail(),
+                $block->getProviderLabel()
+            )) ?>
+        <?php endif; ?>
+    </p>
+    <p><?= $escaper->escapeHtml(__('If you did not ask for this, close this page: no account will be created.')) ?></p>
+    <form action="<?= $escaper->escapeUrl($block->getFormAction()) ?>" method="post" class="form">
+        <?= $block->getBlockHtml('formkey') ?>
+        <div class="actions-toolbar">
+            <button type="submit" class="action primary">
+                <span><?= $escaper->escapeHtml(__('Create Account')) ?></span>
+            </button>
+        </div>
+    </form>
+</div>

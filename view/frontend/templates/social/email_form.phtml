@@ -5,7 +5,7 @@
 <div class="yu-social-email-form">
     <p>
         <?= $escaper->escapeHtml(__(
-            'You have signed in via %1, but it did not share your email address. Please enter it to complete registration.',
+            'You have signed in via %1, but it did not share your email address. Please enter it: we will send you a link to confirm it.',
             $block->getProviderLabel()
         )) ?>
     </p>
@@ -22,7 +22,7 @@
         </div>
         <div class="actions-toolbar">
             <button type="submit" class="action primary">
-                <span><?= $escaper->escapeHtml(__('Complete Registration')) ?></span>
+                <span><?= $escaper->escapeHtml(__('Send Confirmation Link')) ?></span>
             </button>
         </div>
     </form>

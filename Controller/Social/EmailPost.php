@@ -28,7 +28,7 @@ class EmailPost implements HttpPostActionInterface
     }
 
     /**
-     * Finish registration with the manually entered email and log the customer in.
+     * Email a confirmation link to the manually entered address.
      *
      * @return Redirect
      */
@@ -45,8 +45,9 @@ class EmailPost implements HttpPostActionInterface
 
             return $resultRedirect->setPath('yu_social_login/social/emailform');
         }
+        $profile = SocialProfile::fromArray((array)$pending);
         try {
-            $customer = $this->socialLogin->registerWithEmail(SocialProfile::fromArray((array)$pending), $email);
+            $this->socialLogin->requestRegistration($profile, $email);
         } catch (EmailInUseException $e) {
             $this->messageManager->addErrorMessage($e->getMessage());
             $this->customerSession->unsYuSocialPendingProfile();
@@ -63,9 +64,12 @@ class EmailPost implements HttpPostActionInterface
             return $resultRedirect->setPath('customer/account/login');
         }
         $this->customerSession->unsYuSocialPendingProfile();
-        $this->customerSession->loginById((int)$customer->getId());
-        $this->messageManager->addSuccessMessage(__('Your account has been created.'));
+        $this->customerSession->setYuSocialConfirmAccount($profile->getAccountKey());
+        $this->messageManager->addNoticeMessage(__(
+            'We have sent a confirmation link to %1. Open it in this browser within an hour to finish creating your account.',
+            $email
+        ));
 
-        return $resultRedirect->setPath('customer/account');
+        return $resultRedirect->setPath('customer/account/login');
     }
 }

@@ -18,6 +18,7 @@ use Yu\SocialLogin\Exception\EmailInUseException;
 use Yu\SocialLogin\Exception\EmailRequiredException;
 use Yu\SocialLogin\Model\Config;
 use Yu\SocialLogin\Model\Data\SocialProfile;
+use Yu\SocialLogin\Model\EmailConfirmation;
 use Yu\SocialLogin\Model\ResourceModel\SocialAccount as SocialAccountResource;
 use Yu\SocialLogin\Model\ResourceModel\SocialAccount\Collection;
 use Yu\SocialLogin\Model\ResourceModel\SocialAccount\CollectionFactory;
@@ -32,6 +33,7 @@ class SocialLoginTest extends TestCase
     private SocialAccountResource|MockObject $resource;
     private CustomerRepositoryInterface|MockObject $customerRepository;
     private AccountManagementInterface|MockObject $accountManagement;
+    private EmailConfirmation|MockObject $emailConfirmation;
     private SocialLogin $service;
 
     /**
@@ -58,6 +60,8 @@ class SocialLoginTest extends TestCase
         $config = $this->createMock(Config::class);
         $config->method('getProviderLabel')->willReturnCallback(fn(string $code) => ucfirst($code));
         $config->method('isProviderEmailTrusted')->willReturnCallback(fn(string $code) => $code !== 'facebook');
+        $config->method('isProviderEnabled')->willReturn(true);
+        $this->emailConfirmation = $this->createMock(EmailConfirmation::class);
 
         $this->service = new SocialLogin(
             $this->collectionFactory,
@@ -67,7 +71,8 @@ class SocialLoginTest extends TestCase
             $customerFactory,
             $this->accountManagement,
             $storeManager,
-            $config
+            $config,
+            $this->emailConfirmation
         );
     }
 
@@ -126,6 +131,7 @@ class SocialLoginTest extends TestCase
      */
     private function givenExistingCustomerNotToBeLinked(): void
     {
+        $this->accountManagement->expects($this->never())->method('createAccount');
         $this->collectionFactory->method('create')
             ->willReturnCallback(fn() => $this->mockCollection(null));
         $customer = $this->createMock(CustomerInterface::class);
@@ -168,29 +174,18 @@ class SocialLoginTest extends TestCase
     }
 
     /**
-     * Resolve links existing customer by email.
+     * Resolve never links an existing customer by email, even when a trusted
+     * provider verified it: the account may have been pre-registered by someone else.
      *
      * @return void
      */
-    public function testResolveLinksExistingCustomerByEmail(): void
+    public function testResolveRefusesExistingCustomerEvenWhenEmailVerified(): void
     {
-        $this->collectionFactory->method('create')
-            ->willReturnCallback(fn() => $this->mockCollection(null));
-        $customer = $this->createMock(CustomerInterface::class);
-        $customer->method('getId')->willReturn(7);
-        $this->customerRepository->method('get')
-            ->with('user@example.com', 1)->willReturn($customer);
-        $newAccount = $this->createMock(SocialAccount::class);
-        $newAccount->expects($this->once())->method('setData')->with([
-            'customer_id' => 7,
-            'provider' => 'google',
-            'social_id' => 'g-123',
-            'email' => 'user@example.com',
-        ]);
-        $this->socialAccountFactory->method('create')->willReturn($newAccount);
-        $this->resource->expects($this->once())->method('save')->with($newAccount);
+        $this->givenExistingCustomerNotToBeLinked();
+        $this->emailConfirmation->expects($this->never())->method('send');
 
-        $this->assertSame($customer, $this->service->resolve($this->profile()));
+        $this->expectException(EmailInUseException::class);
+        $this->service->resolve($this->profile());
     }
 
     /**
@@ -243,27 +238,48 @@ class SocialLoginTest extends TestCase
     }
 
     /**
-     * Resolve still creates a customer for an unknown email, verified or not.
+     * An unverified email gets a confirmation link instead of an account.
      *
      * @return void
      */
-    public function testResolveCreatesCustomerWhenEmailUnknownAndNotVerified(): void
+    public function testResolveEmailsConfirmationWhenEmailNotVerified(): void
+    {
+        $this->givenUnknownEmail();
+        $profile = $this->profile('new@example.com', false);
+        $this->emailConfirmation->expects($this->once())
+            ->method('send')->with($profile, 'new@example.com');
+
+        $this->assertNull($this->service->resolve($profile));
+    }
+
+    /**
+     * An untrusted provider's "verified" mark still leads to a confirmation link.
+     *
+     * @return void
+     */
+    public function testResolveEmailsConfirmationForUntrustedProvider(): void
+    {
+        $this->givenUnknownEmail();
+        $profile = $this->profile('new@example.com', true, 'facebook');
+        $this->emailConfirmation->expects($this->once())
+            ->method('send')->with($profile, 'new@example.com');
+
+        $this->assertNull($this->service->resolve($profile));
+    }
+
+    /**
+     * No customer with the email and no social link; nothing may be created or linked.
+     *
+     * @return void
+     */
+    private function givenUnknownEmail(): void
     {
         $this->collectionFactory->method('create')
             ->willReturnCallback(fn() => $this->mockCollection(null));
         $this->customerRepository->method('get')
             ->willThrowException(new NoSuchEntityException(__('no customer')));
-        $created = $this->createMock(CustomerInterface::class);
-        $created->method('getId')->willReturn(9);
-        $this->accountManagement->expects($this->once())
-            ->method('createAccount')->willReturn($created);
-        $this->socialAccountFactory->method('create')
-            ->willReturn($this->createMock(SocialAccount::class));
-
-        $this->assertSame(
-            $created,
-            $this->service->resolve($this->profile('new@example.com', false, 'facebook'))
-        );
+        $this->accountManagement->expects($this->never())->method('createAccount');
+        $this->resource->expects($this->never())->method('save');
     }
 
     /**
@@ -282,18 +298,140 @@ class SocialLoginTest extends TestCase
     }
 
     /**
-     * Register with email rejects taken email.
+     * Request registration rejects taken email and sends nothing.
      *
      * @return void
      */
-    public function testRegisterWithEmailRejectsTakenEmail(): void
+    public function testRequestRegistrationRejectsTakenEmail(): void
     {
         $this->customerRepository->method('get')
             ->willReturn($this->createMock(CustomerInterface::class));
+        $this->emailConfirmation->expects($this->never())->method('send');
         $this->accountManagement->expects($this->never())->method('createAccount');
 
         $this->expectException(EmailInUseException::class);
-        $this->service->registerWithEmail($this->profile(null), 'taken@example.com');
+        $this->service->requestRegistration($this->profile(null), 'taken@example.com');
+    }
+
+    /**
+     * Request registration emails a link and creates nothing yet.
+     *
+     * @return void
+     */
+    public function testRequestRegistrationEmailsConfirmation(): void
+    {
+        $this->givenUnknownEmail();
+        $profile = $this->profile(null);
+        $this->emailConfirmation->expects($this->once())
+            ->method('send')->with($profile, 'new@example.com');
+
+        $this->service->requestRegistration($profile, 'new@example.com');
+    }
+
+    /**
+     * The pending request a confirmation token points to.
+     *
+     * @param string $email Email to confirm
+     * @return void
+     */
+    private function givenPendingRequest(string $email = 'new@example.com'): void
+    {
+        $request = ['profile' => $this->profile(null), 'email' => $email];
+        $this->emailConfirmation->method('find')->willReturn($request);
+        $this->emailConfirmation->method('consume')->willReturn($request);
+    }
+
+    /**
+     * Confirm registration rejects an invalid or expired token.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsInvalidToken(): void
+    {
+        $this->emailConfirmation->method('find')->willReturn(null);
+        $this->accountManagement->expects($this->never())->method('createAccount');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('This confirmation link is invalid or has expired.');
+        $this->service->confirmRegistration('token', 'google:g-123');
+    }
+
+    /**
+     * A link opened in a browser that did not ask for it is refused and its token is kept:
+     * otherwise the email owner could approve someone else's social account.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsAnotherBrowser(): void
+    {
+        $this->givenPendingRequest();
+        $this->emailConfirmation->expects($this->never())->method('consume');
+        $this->accountManagement->expects($this->never())->method('createAccount');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('Please open the confirmation link in the same browser where you signed in.');
+        $this->service->confirmRegistration('token', 'facebook:attacker');
+    }
+
+    /**
+     * A browser that asked for no link at all is refused too.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsBrowserWithoutRequest(): void
+    {
+        $this->givenPendingRequest();
+        $this->accountManagement->expects($this->never())->method('createAccount');
+
+        $this->expectException(LocalizedException::class);
+        $this->service->confirmRegistration('token', '');
+    }
+
+    /**
+     * Confirm registration fails when a parallel request spent the token first.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsSpentToken(): void
+    {
+        $this->emailConfirmation->method('find')
+            ->willReturn(['profile' => $this->profile(null), 'email' => 'new@example.com']);
+        $this->emailConfirmation->method('consume')->willReturn(null);
+        $this->accountManagement->expects($this->never())->method('createAccount');
+
+        $this->expectException(LocalizedException::class);
+        $this->expectExceptionMessage('This confirmation link is invalid or has expired.');
+        $this->service->confirmRegistration('token', 'google:g-123');
+    }
+
+    /**
+     * Confirm registration refuses when the social account got linked meanwhile.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsSocialIdLinkedMeanwhile(): void
+    {
+        $this->givenPendingRequest();
+        $this->collectionFactory->method('create')
+            ->willReturn($this->mockCollection($this->mockAccount(11, 5)));
+        $this->accountManagement->expects($this->never())->method('createAccount');
+
+        $this->expectException(AlreadyLinkedException::class);
+        $this->service->confirmRegistration('token', 'google:g-123');
+    }
+
+    /**
+     * Confirm registration refuses when the email got registered meanwhile.
+     *
+     * @return void
+     */
+    public function testConfirmRegistrationRejectsEmailTakenMeanwhile(): void
+    {
+        $this->givenPendingRequest('user@example.com');
+        $this->givenExistingCustomerNotToBeLinked();
+
+        $this->expectException(EmailInUseException::class);
+        $this->service->confirmRegistration('token', 'google:g-123');
     }
 
     /**
@@ -373,12 +511,13 @@ class SocialLoginTest extends TestCase
     }
 
     /**
-     * Register with email creates and links customer.
+     * Confirm registration creates the customer for the confirmed email and links it.
      *
      * @return void
      */
-    public function testRegisterWithEmailCreatesAndLinksCustomer(): void
+    public function testConfirmRegistrationCreatesAndLinksCustomer(): void
     {
+        $this->givenPendingRequest();
         $this->customerRepository->method('get')
             ->willThrowException(new NoSuchEntityException(__('no customer')));
         $created = $this->createMock(CustomerInterface::class);
@@ -399,7 +538,7 @@ class SocialLoginTest extends TestCase
 
         $this->assertSame(
             $created,
-            $this->service->registerWithEmail($this->profile(null), 'new@example.com')
+            $this->service->confirmRegistration('token', 'google:g-123')
         );
     }
 

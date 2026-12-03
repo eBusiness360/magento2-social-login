@@ -175,10 +175,10 @@ class Config
     }
 
     /**
-     * Whether the provider's "email verified" mark can be trusted for linking
-     * a social account to an existing customer by email. Declared as the
+     * Whether the provider's "email verified" mark can be trusted to create
+     * an account without emailing a confirmation link first. Declared as the
      * "trust_verified_email" node of the provider's config.xml group; absent
-     * means not trusted, so a new provider never auto-links by default.
+     * means not trusted, so a new provider always goes through confirmation.
      *
      * @param string $provider Provider code
      * @return bool
@@ -188,6 +188,36 @@ class Config
         return $this->scopeConfig->isSetFlag(
             self::XML_PATH_SECTION . '/' . $provider . '/trust_verified_email',
             ScopeInterface::SCOPE_STORE
+        );
+    }
+
+    /**
+     * Email template of the registration confirmation link.
+     *
+     * @param int $storeId Store the email is sent from
+     * @return string Template id or the numeric id of a template customized in the admin
+     */
+    public function getConfirmEmailTemplate(int $storeId): string
+    {
+        return (string)$this->scopeConfig->getValue(
+            self::XML_PATH_SECTION . '/general/confirm_email_template',
+            ScopeInterface::SCOPE_STORE,
+            $storeId
+        );
+    }
+
+    /**
+     * Sender of the confirmation email: the store's "Customer Registration" sender.
+     *
+     * @param int $storeId Store the email is sent from
+     * @return string Identity code, e.g. "general"
+     */
+    public function getConfirmEmailIdentity(int $storeId): string
+    {
+        return (string)$this->scopeConfig->getValue(
+            'customer/create_account/email_identity',
+            ScopeInterface::SCOPE_STORE,
+            $storeId
         );
     }
 

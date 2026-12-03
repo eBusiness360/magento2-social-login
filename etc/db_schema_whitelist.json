@@ -16,5 +16,27 @@
             "YU_SOCIAL_LOGIN_CUSTOMER_ID_CUSTOMER_ENTITY_ENTITY_ID": true,
             "YU_SOCIAL_LOGIN_PROVIDER_SOCIAL_ID": true
         }
+    },
+    "yu_social_login_pending": {
+        "column": {
+            "entity_id": true,
+            "token_hash": true,
+            "provider": true,
+            "social_id": true,
+            "email": true,
+            "profile": true,
+            "store_id": true,
+            "created_at": true
+        },
+        "index": {
+            "YU_SOCIAL_LOGIN_PENDING_EMAIL": true,
+            "YU_SOCIAL_LOGIN_PENDING_CREATED_AT": true
+        },
+        "constraint": {
+            "PRIMARY": true,
+            "YU_SOCIAL_LOGIN_PENDING_TOKEN_HASH": true,
+            "YU_SOCIAL_LOGIN_PENDING_PROVIDER_SOCIAL_ID": true,
+            "YU_SOCIAL_LOGIN_PENDING_STORE_ID_STORE_STORE_ID": true
+        }
     }
 }

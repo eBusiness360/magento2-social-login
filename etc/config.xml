@@ -5,6 +5,7 @@
         <yu_social_login>
             <general>
                 <enabled>0</enabled>
+                <confirm_email_template>yu_social_login_general_confirm_email_template</confirm_email_template>
             </general>
             <google>
                 <enabled>0</enabled>

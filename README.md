@@ -97,26 +97,40 @@ Console links for every provider are in the
 
 1. The customer clicks a "Sign in with …" button on the login or registration
    page and goes through OAuth on the provider's side.
-2. On callback the module resolves the profile:
+2. On callback the module resolves the profile. A social account is tied to
+   an email only when the customer has proven they own that email:
    - the social account is already linked → the customer is logged in;
-   - a customer with the same email exists and the provider reports that
-     email as verified → the social account is linked to it and the customer
-     is logged in. This happens only for providers whose verification mark is
+   - a customer with the same email already exists → linking is **refused**,
+     even if the provider verified the email. Whoever registered that account
+     may not own the address (anyone can register a password account with
+     someone else's email when email confirmation is off), so the customer is
+     asked to log in with their password and link the social account from
+     their account area;
+   - the email is new and verified by a provider whose verification mark is
      reliable (`trust_verified_email` in `etc/config.xml`: Google, X, GitHub,
-     Yahoo, LinkedIn). For any other provider, or an unverified email, linking
-     is **refused** and the customer is asked to log in with their password
-     and link the social account from their account area — otherwise anyone
-     could take over an account by putting its email into a provider profile;
-   - no match → a new customer account is created (random password, standard
-     welcome email), linked, and logged in;
+     Yahoo, LinkedIn) → a new customer account is created (random password,
+     standard welcome email), linked, and logged in;
+   - the email is new but not verified, or comes from any other provider
+     (Facebook, Amazon, Apple, Microsoft) → a one-time confirmation link is
+     emailed to it. The account is created only after the customer opens the
+     link and presses **Create Account**;
    - the provider returned no email (phone-registered Facebook accounts, X
      apps without the email permission, Apple "Hide My Email" edge cases) →
-     the customer is asked to enter an email on a dedicated form. If that
-     email already belongs to an existing account, linking is **refused** —
-     a manually typed email is unverified, and accepting it would let anyone
-     hijack an account by claiming its email. The customer is asked to log in
-     with their password and link the social account from their account area
-     instead.
+     the customer enters an email on a dedicated form and gets the same
+     confirmation link.
+
+   Confirmation links are valid for one hour, work once, and work only in
+   the browser that asked for them. Without that last rule, someone could
+   request a link for another person's email with their own social account,
+   and the owner of the email, by opening the link, would create an account
+   that the requester can sign in to. Only a SHA-256 hash of the token is
+   stored (`yu_social_login_pending` table, expired rows removed by a daily
+   cron job). The link page moves the token out of the address bar and shows
+   a button instead of acting on open, because mail scanners follow links on
+   their own. One social account gets at most one email a minute, and one
+   address at most three emails an hour. The email template is set in
+   **General → Email Confirmation Template**; the sender is the store's
+   "Customer Registration" sender.
 3. **My Account → Social Accounts** lists all providers with link/unlink
    actions.
 
@@ -310,6 +324,50 @@ usual client id/secret pair (like Apple, which signs a JWT with a private
 key), the declarative part is not enough: add a plugin on
 `Yu\SocialLogin\Model\HybridAuth::getAdapter()` to shape the `keys` config
 array your adapter expects.
+
+## Security
+
+**Upgrading from 1.0.2 or earlier:** older versions could tie a social
+account to a customer account that belongs to someone else:
+
+- **1.0.0 – 1.0.1** linked a social account to an existing customer by email
+  without checking that the email belonged to the person signing in (account
+  takeover).
+- **1.0.2** linked only verified emails from trusted providers, but still
+  linked to existing accounts. An attacker could register a password account
+  with someone else's email in advance; when the owner of the email later
+  signed in with Google, the account was linked and the attacker kept access
+  with the password. 1.0.0 – 1.0.2 also created accounts for unverified
+  emails (Facebook and other untrusted providers, or the manual email form),
+  leaving the requester's social account linked to an address they do not own.
+
+1.1.0 closes both, but links created through these flaws stay in place. Such
+a link looks like any other: it carries the victim's own email. The
+suspicious ones are links to customers that existed before the link was made:
+
+```sql
+SELECT l.*, c.email AS customer_email, c.created_at AS customer_created_at
+FROM yu_social_login l
+JOIN customer_entity c ON c.entity_id = l.customer_id
+WHERE l.created_at > c.created_at + INTERVAL 1 MINUTE;
+```
+
+For 1.0.2 the risky rows are those where the customer registered with a
+password before the link appeared. Links to accounts created from an
+untrusted provider's email (the link and the customer created at the same
+moment, provider other than Google, X, GitHub, Yahoo or LinkedIn) are worth a
+look too: the person who signed in may not own that email.
+
+Removing a link is safe: the customer can link the social account again
+from **My Account → Social Accounts** after signing in with their password.
+
+**Compatibility:** `SocialLogin::resolve()` now returns `null` when a
+confirmation email was sent, and `registerWithEmail()` is replaced by
+`requestRegistration()` + `confirmRegistration()`. Code that calls or plugs
+into these methods needs updating.
+
+Please report vulnerabilities privately through GitHub's
+"Report a vulnerability" form on the repository's Security tab.
 
 ## Troubleshooting
 

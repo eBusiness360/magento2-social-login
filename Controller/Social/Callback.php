@@ -68,6 +68,15 @@ class Callback implements HttpGetActionInterface
 
                 return $resultRedirect->setPath('yu_social_login/social/emailform');
             }
+            if ($customer === null) {
+                $this->customerSession->setYuSocialConfirmAccount($profile->getAccountKey());
+                $this->messageManager->addNoticeMessage(__(
+                    'We have sent a confirmation link to %1. Open it in this browser within an hour to finish creating your account.',
+                    $profile->getEmail()
+                ));
+
+                return $resultRedirect->setPath('customer/account/login');
+            }
             $this->customerSession->loginById((int)$customer->getId());
 
             return $resultRedirect->setUrl($this->getReturnUrl());

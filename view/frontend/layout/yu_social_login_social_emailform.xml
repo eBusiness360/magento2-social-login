@@ -4,7 +4,7 @@
     <body>
         <referenceContainer name="content">
             <block class="Yu\SocialLogin\Block\Social\EmailForm" name="yu.social.email.form"
-                   template="Yu_SocialLogin::social/email_form.phtml"/>
+                   template="Yu_SocialLogin::social/email_form.phtml" cacheable="false"/>
         </referenceContainer>
     </body>
 </page>

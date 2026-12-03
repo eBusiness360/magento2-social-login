@@ -27,23 +27,31 @@ class SocialLogin
         private readonly CustomerInterfaceFactory $customerFactory,
         private readonly AccountManagementInterface $accountManagement,
         private readonly StoreManagerInterface $storeManager,
-        private readonly Config $config
+        private readonly Config $config,
+        private readonly EmailConfirmation $emailConfirmation
     ) {
     }
 
     /**
-     * Guest sign-in: find by social_id, then by email, otherwise create a customer.
-     * An existing customer is linked by email only when the provider verified
-     * the address and is trusted to report that.
+     * Guest sign-in: find the customer by social_id, otherwise register one for the provider's email.
+     *
+     * A customer is created at once only when a trusted provider verified the
+     * email; otherwise a confirmation link is emailed and the account is created
+     * by confirmRegistration().
+     *
+     * An existing customer is never linked by email: whoever registered it may
+     * not be the owner of the address, so the owner signs in and links the
+     * provider from the account page instead.
      *
      * @param SocialProfile $profile Profile returned by the provider
-     * @return CustomerInterface Customer to log in
+     * @return CustomerInterface|null Customer to log in; null when a confirmation link was emailed
      * @throws EmailRequiredException the provider did not share an email
-     * @throws EmailInUseException the email belongs to a customer but is not verified
+     * @throws EmailInUseException the email already belongs to a customer
      * @throws AlreadyLinkedException social_id is already linked to another customer (via link())
      * @throws LocalizedException another account of this provider is already linked (via link())
+     *     or the confirmation email cannot be sent
      */
-    public function resolve(SocialProfile $profile): CustomerInterface
+    public function resolve(SocialProfile $profile): ?CustomerInterface
     {
         $account = $this->findAccount($profile->getProvider(), $profile->getSocialId());
         if ($account) {
@@ -53,45 +61,87 @@ class SocialLogin
         if ($email === '') {
             throw new EmailRequiredException();
         }
-        try {
-            $customer = $this->customerRepository->get($email, $this->getWebsiteId());
-            // Without a verified email anyone could claim an existing account by
-            // setting its address in a provider profile.
-            if (!$profile->isEmailVerified() || !$this->config->isProviderEmailTrusted($profile->getProvider())) {
-                throw new EmailInUseException();
-            }
-        } catch (NoSuchEntityException $e) {
-            $customer = $this->createCustomer($profile, $email);
+        if ($this->isEmailRegistered($email)) {
+            throw new EmailInUseException();
         }
+        if (!$profile->isEmailVerified() || !$this->config->isProviderEmailTrusted($profile->getProvider())) {
+            $this->emailConfirmation->send($profile, $email);
+
+            return null;
+        }
+        $customer = $this->createCustomer($profile, $email);
         $this->link((int)$customer->getId(), $profile);
 
         return $customer;
     }
 
     /**
-     * Finish registration with an email typed into the manual form. Nobody has
-     * verified such an email, so linking it to an existing account is forbidden.
+     * Start registration with an email typed into the manual form.
+     *
+     * Nobody has verified such an email, so a confirmation link is sent to it.
      *
      * @param SocialProfile $profile Profile stashed in the session by the callback
      * @param string $email Email the customer typed into the form
-     * @return CustomerInterface Newly created customer
-     * @throws EmailInUseException
-     * @throws AlreadyLinkedException social_id is already linked to another customer (via link())
-     * @throws LocalizedException another account of this provider is already linked (via link())
+     * @return void
+     * @throws EmailInUseException the email already belongs to a customer
+     * @throws LocalizedException the confirmation email cannot be sent
      */
-    public function registerWithEmail(SocialProfile $profile, string $email): CustomerInterface
+    public function requestRegistration(SocialProfile $profile, string $email): void
     {
-        $taken = true;
-        try {
-            $this->customerRepository->get($email, $this->getWebsiteId());
-        } catch (NoSuchEntityException $e) {
-            $taken = false;
-        }
-        if ($taken) {
+        if ($this->isEmailRegistered($email)) {
             throw new EmailInUseException();
         }
-        $customer = $this->createCustomer($profile, $email);
-        $this->link((int)$customer->getId(), $profile);
+        $this->emailConfirmation->send($profile, $email);
+    }
+
+    /**
+     * Finish a registration whose email the customer confirmed by the link.
+     *
+     * Only the browser that asked for the link may use it. Otherwise the owner
+     * of an email could be talked into approving a request someone else made with
+     * their own social account, which would then sign in to the new account.
+     *
+     * @param string $token Token from the confirmation link
+     * @param string $requestedBy SocialProfile::getAccountKey() remembered by the browser that asked for the link
+     * @return CustomerInterface Newly created customer
+     * @throws LocalizedException the link is invalid, expired, already used or opened in another browser
+     * @throws AlreadyLinkedException the social account got linked to a customer meanwhile
+     * @throws EmailInUseException the email got registered meanwhile
+     */
+    public function confirmRegistration(string $token, string $requestedBy): CustomerInterface
+    {
+        $request = $this->emailConfirmation->find($token);
+        if ($request === null || !$this->config->isProviderEnabled($request['profile']->getProvider())) {
+            throw new LocalizedException(__('This confirmation link is invalid or has expired.'));
+        }
+        // Checked before the token is spent, so opening the link in the wrong browser does not burn it.
+        if ($requestedBy === '' || !hash_equals($request['profile']->getAccountKey(), $requestedBy)) {
+            throw new LocalizedException(
+                __('Please open the confirmation link in the same browser where you signed in.')
+            );
+        }
+        $request = $this->emailConfirmation->consume($token);
+        if ($request === null) {
+            throw new LocalizedException(__('This confirmation link is invalid or has expired.'));
+        }
+        $profile = $request['profile'];
+        if ($this->findAccount($profile->getProvider(), $profile->getSocialId())) {
+            throw new AlreadyLinkedException();
+        }
+        if ($this->isEmailRegistered($request['email'])) {
+            throw new EmailInUseException();
+        }
+        $customer = $this->createCustomer($profile, $request['email']);
+        try {
+            $this->link((int)$customer->getId(), $profile);
+        } catch (LocalizedException $e) {
+            // A parallel sign-in linked this social account first; the account itself exists.
+            throw new LocalizedException(__(
+                'Your account has been created, but the social account could not be linked: %1'
+                . ' Please sign in with your email and the "Forgot Your Password?" link.',
+                $e->getMessage()
+            ));
+        }
 
         return $customer;
     }
@@ -219,6 +269,23 @@ class SocialLogin
 
         // Null password: AccountManagement generates a random one and sends the welcome email.
         return $this->accountManagement->createAccount($customer);
+    }
+
+    /**
+     * Whether a customer with this email exists on the current website.
+     *
+     * @param string $email Email address
+     * @return bool
+     */
+    private function isEmailRegistered(string $email): bool
+    {
+        try {
+            $this->customerRepository->get($email, $this->getWebsiteId());
+        } catch (NoSuchEntityException $e) {
+            return false;
+        }
+
+        return true;
     }
 
     /**

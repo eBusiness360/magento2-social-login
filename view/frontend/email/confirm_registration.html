@@ -1,0 +1,30 @@
+<!--@subject {{trans "Confirm your email address for %store_name" store_name=$store.frontend_name}} @-->
+<!--@vars {
+"var store.frontend_name":"Store Name",
+"var this.getUrl($store,'yu_social_login/social/confirm/',[_query:[token:$token],_nosid:1])":"Confirmation URL",
+"var email":"Email To Confirm",
+"var provider":"Provider Name"
+} @-->
+
+{{template config_path="design/email/header_template"}}
+
+<p>{{trans "Someone signed in to %store_name via %provider and asked to create an account for %email." store_name=$store.frontend_name provider=$provider email=$email}}</p>
+<p>{{trans "If it was you, open the link below within an hour in the same browser where you signed in. The link works only once."}}</p>
+
+<table class="button" width="100%" border="0" cellspacing="0" cellpadding="0">
+    <tr>
+        <td>
+            <table class="inner-wrapper" border="0" cellspacing="0" cellpadding="0" align="center">
+                <tr>
+                    <td align="center">
+                        <a href="{{var this.getUrl($store,'yu_social_login/social/confirm/',[_query:[token:$token],_nosid:1])}}" target="_blank">{{trans "Confirm Email Address"}}</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+</table>
+
+<p>{{trans "If it was not you, ignore this email: no account will be created."}}</p>
+
+{{template config_path="design/email/footer_template"}}

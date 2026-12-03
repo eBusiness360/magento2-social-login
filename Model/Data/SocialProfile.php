@@ -76,6 +76,16 @@ class SocialProfile
     }
 
     /**
+     * Identity of the social account, "provider:social_id".
+     *
+     * @return string
+     */
+    public function getAccountKey(): string
+    {
+        return $this->provider . ':' . $this->socialId;
+    }
+
+    /**
      * Session-safe representation, restored later via fromArray().
      *
      * @return array<string, string|bool|null>
